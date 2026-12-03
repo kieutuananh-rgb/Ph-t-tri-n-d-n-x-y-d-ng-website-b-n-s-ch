@@ -2,7 +2,6 @@ import { useEffect, useState } from "react";
 import "./App.css";
 
 const API = "http://localhost:5000/api";
-
 // ==========================================
 // CÁC HÀM HỖ TRỢ
 // ==========================================
@@ -80,27 +79,31 @@ async function readResponse(response) {
 
 export default function App() {
   // Dữ liệu sách
-  const [books, setBooks] = useState([]);
-  const [categories, setCategories] = useState([]);
-  const [loading, setLoading] = useState(true);
+const [books, setBooks] = useState([]);
+const [categories, setCategories] = useState([]);
 
-  // Tìm kiếm và danh mục
-  const [search, setSearch] = useState("");
-  const [selectedCategory, setSelectedCategory] = useState("all");
+// Thêm danh mục mới
+const [newCategoryName, setNewCategoryName] = useState("");
+const [categoryMsg, setCategoryMsg] = useState("");
 
-  // Giỏ hàng
-  const [showCart, setShowCart] = useState(false);
-  const [cart, setCart] = useState([]);
-  const [showCheckout, setShowCheckout] = useState(false);
-  const [checkoutLoading, setCheckoutLoading] = useState(false);
+const [loading, setLoading] = useState(true);
 
-  // Thông tin giao hàng (US05.01 + US05.02 + US05.03)
-  const [checkoutName, setCheckoutName] = useState("");
-  const [checkoutPhone, setCheckoutPhone] = useState("");
-  const [checkoutAddress, setCheckoutAddress] = useState("");
-  const [paymentMethod, setPaymentMethod] = useState("COD");
+// Tìm kiếm và danh mục
+const [search, setSearch] = useState("");
+const [selectedCategory, setSelectedCategory] = useState("all");
 
-  // Đơn hàng - Sprint 2 (US06.01 + US06.02 + US06.03 + US07.02 + US07.03)
+// Giỏ hàng
+const [showCart, setShowCart] = useState(false);
+const [cart, setCart] = useState([]);
+const [showCheckout, setShowCheckout] = useState(false);
+const [checkoutLoading, setCheckoutLoading] = useState(false);
+
+// Thông tin giao hàng (US05.01 + US05.02 + US05.03)
+const [checkoutName, setCheckoutName] = useState("");
+const [checkoutPhone, setCheckoutPhone] = useState("");
+const [checkoutAddress, setCheckoutAddress] = useState("");
+const [paymentMethod, setPaymentMethod] = useState("COD");
+// Đơn hàng - Sprint 2 (US06.01 + US06.02 + US06.03 + US07.02 + US07.03)
   const [currentPage, setCurrentPage] = useState("home"); // home | orders | admin
   const [myOrders, setMyOrders] = useState([]);
   const [ordersLoading, setOrdersLoading] = useState(false);
@@ -839,14 +842,83 @@ throw new Error(data.message || "Xóa sách thất bại.");
     0
   );
 
-  // Tổng tiền
-  const cartTotal = cart.reduce(
-    (total, item) =>
-      total +
-      Number(item.price || item.donGia || 0) *
-        Number(item.quantity || 0),
-    0
-  );
+  // Thêm danh mục mới
+const addCategory = async () => {
+  const name = newCategoryName.trim();
+
+  if (!name) {
+    setCategoryMsg("Vui lòng nhập tên danh mục.");
+    return;
+  }
+
+  try {
+    const response = await fetch(`${API}/categories`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ name }),
+    });
+
+    const data = await response.json();
+
+    if (!response.ok) {
+      throw new Error(data.message || "Không thể thêm danh mục.");
+    }
+
+    const addedCategory = data.category;
+
+    if (addedCategory) {
+      setCategories((prev) => [...prev, addedCategory]);
+      setBookForm((prev) => ({
+        ...prev,
+        category_id: String(addedCategory.id),
+      }));
+    }
+
+    setNewCategoryName("");
+    setCategoryMsg(data.message || "Thêm danh mục thành công.");
+  } catch (error) {
+    setCategoryMsg(error.message || "Có lỗi xảy ra khi thêm danh mục.");
+  }
+};
+const deleteCategory = async () => {
+  const id = bookForm.category_id;
+
+  if (!id) {
+    setCategoryMsg("Hãy chọn danh mục cần xóa.");
+    return;
+  }
+
+  if (!window.confirm("Bạn có chắc muốn xóa danh mục này?")) return;
+
+  try {
+    const response = await fetch(`${API}/categories/${id}`, {
+      method: "DELETE",
+      headers: { Authorization: `Bearer ${token}` },
+    });
+
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.message);
+
+    setCategories((prev) =>
+      prev.filter((c) => String(c.id ?? c.category_id) !== String(id))
+    );
+    setBookForm((prev) => ({ ...prev, category_id: "" }));
+    setCategoryMsg("Xóa danh mục thành công.");
+  } catch (error) {
+    setCategoryMsg(error.message || "Không thể xóa danh mục.");
+  }
+};
+// Tổng tiền
+const cartTotal = cart.reduce(
+  (total, item) =>
+    total +
+    Number(item.price || item.donGia || 0) *
+      Number(item.quantity || 0),
+  0
+);
 
   // ==========================================
   // GIAO DIỆN
@@ -1741,42 +1813,179 @@ placeholder="Nhập họ tên người nhận"
                 <button className="text-btn" onClick={() => setSelectedOrder(null)}>Đóng</button>
               </div>
             )}
-            <h2 style={{ marginTop: 30 }}>Quản lý sách - Thêm / Sửa tồn kho, giá, ảnh</h2>
-            {bookMsg && <p className="muted">{bookMsg}</p>}
-            <form onSubmit={saveBook} className="order-detail" style={{ display: "grid", gap: 8 }}>
-              <strong>{bookForm.id ? `Sửa sách #${bookForm.id}` : "Thêm sách mới"}</strong>
-              <input placeholder="Tên sách *" value={bookForm.title} onChange={(e) => setBookForm({ ...bookForm, title: e.target.value })} required />
-              <input placeholder="Tác giả" value={bookForm.author} onChange={(e) => setBookForm({ ...bookForm, author: e.target.value })} />
-              <div style={{ display: "flex", gap: 8 }}>
-                <input type="number" min="0" placeholder="Giá *" value={bookForm.price} onChange={(e) => setBookForm({ ...bookForm, price: e.target.value })} required style={{ flex: 1 }} />
-                <input type="number" min="0" step="1" placeholder="Tồn kho" value={bookForm.stock} onChange={(e) => setBookForm({ ...bookForm, stock: e.target.value })} style={{ flex: 1 }} />
-              </div>
-              <input placeholder="Link ảnh (image_url)" value={bookForm.image_url} onChange={(e) => setBookForm({ ...bookForm, image_url: e.target.value })} />
-              <input placeholder="Mô tả" value={bookForm.description} onChange={(e) => setBookForm({ ...bookForm, description: e.target.value })} />
-              <select value={bookForm.category_id} onChange={(e) => setBookForm({ ...bookForm, category_id: e.target.value })} style={{ padding: 10, borderRadius: 7, border: "1px solid #e1e7df" }}>
-                <option value="">-- Chọn danh mục (loại sách) --</option>
-                {categories.map((c) => {
-                  const cid = c.id ?? c.category_id;
-                  const cname = c.name ?? c.category_name;
-                  return <option key={cid} value={cid}>{cname}</option>;
-                })}
-              </select>
-              <div className="order-actions">
-                <button className="primary-btn" type="submit">{bookForm.id ? "Cập nhật" : "Thêm sách"}</button>
-                {bookForm.id && <button type="button" className="text-btn" onClick={() => setBookForm({ id: "", title: "", author: "", price: "", stock: "", category_id: "", image_url: "", description: "" })}>Hủy sửa</button>}
-              </div>
-            </form>
-            <div className="order-list" style={{ marginTop: 12 }}>
-              {books.slice(0, 20).map((b) => (
-                <div key={b.id} className="order-card">
-                  <div className="order-head"><strong>#{b.id} — {b.title}</strong><span className="muted">Tồn: {b.stock} • {formatPrice(b.price)}</span></div>
-                  <div className="order-actions" style={{ marginTop: 8 }}>
-                    <button className="text-btn" onClick={() => editBook(b)}>Sửa / nhập tồn kho</button>
-                    <button className="remove-btn" onClick={() => deleteBook(b.id)}>Xóa</button>
-                  </div>
-                </div>
-              ))}
-            </div>
+            <div className="book-management">
+  <h2 className="book-management-title">
+    Quản lý sách
+    <span>Thêm sách mới hoặc chỉnh sửa giá, tồn kho và thông tin sách</span>
+  </h2>
+
+  {bookMsg && <p className="book-management-message">{bookMsg}</p>}
+
+  <form onSubmit={saveBook} className="book-form">
+    <div className="book-form-heading">
+      <div>
+        <strong>{bookForm.id ? `Sửa sách #${bookForm.id}` : "Thêm sách mới"}</strong>
+        <p>Nhập thông tin sách vào các trường bên dưới</p>
+      </div>
+      <span className="book-form-required">* Bắt buộc</span>
+    </div>
+
+    <div className="book-form-section">
+      <label className="book-field">
+        <span>Tên sách <b>*</b></span>
+        <input
+          placeholder="Nhập tên sách"
+          value={bookForm.title}
+          onChange={(e) => setBookForm({ ...bookForm, title: e.target.value })}
+          required
+        />
+      </label>
+
+      <label className="book-field">
+        <span>Tác giả</span>
+        <input
+          placeholder="Nhập tên tác giả"
+          value={bookForm.author}
+          onChange={(e) => setBookForm({ ...bookForm, author: e.target.value })}
+        />
+      </label>
+
+      <div className="book-form-row">
+        <label className="book-field">
+          <span>Giá bán (VNĐ) <b>*</b></span>
+          <input
+            type="number"
+            min="0"
+            placeholder="Ví dụ: 110000"
+            value={bookForm.price}
+            onChange={(e) => setBookForm({ ...bookForm, price: e.target.value })}
+            required
+          />
+        </label>
+
+        <label className="book-field">
+          <span>Số lượng tồn kho</span>
+          <input
+            type="number"
+            min="0"
+            step="1"
+            placeholder="Ví dụ: 20"
+            value={bookForm.stock}
+            onChange={(e) => setBookForm({ ...bookForm, stock: e.target.value })}
+          />
+        </label>
+      </div>
+
+      <label className="book-field">
+        <span>Link ảnh sách</span>
+        <input
+          type="url"
+          placeholder="https://..."
+          value={bookForm.image_url}
+          onChange={(e) => setBookForm({ ...bookForm, image_url: e.target.value })}
+        />
+      </label>
+
+      <label className="book-field">
+        <span>Mô tả sách</span>
+        <textarea
+          placeholder="Nhập mô tả ngắn về sách"
+          rows={3}
+          value={bookForm.description}
+          onChange={(e) => setBookForm({ ...bookForm, description: e.target.value })}
+        />
+      </label>
+
+     <label className="book-field">
+  <span>Danh mục sách</span>
+
+  <select
+    value={bookForm.category_id}
+    onChange={(e) =>
+      setBookForm({ ...bookForm, category_id: e.target.value })
+    }
+  >
+    <option value="">-- Chọn danh mục --</option>
+    {categories.map((c) => {
+      const id = c.id ?? c.category_id;
+      const name = c.name ?? c.category_name;
+      return <option key={id} value={id}>{name}</option>;
+    })}
+  </select>
+
+  <div className="category-add-row">
+    <input
+      value={newCategoryName}
+      onChange={(e) => setNewCategoryName(e.target.value)}
+      placeholder="Nhập tên danh mục mới"
+    />
+    <button type="button" className="category-add-btn" onClick={addCategory}>
+      + Thêm
+    </button>
+    <button type="button" className="category-delete-btn" onClick={deleteCategory}>
+      Xóa danh mục
+    </button>
+  </div>
+
+  {categoryMsg && <small className="muted">{categoryMsg}</small>}
+</label>
+    </div>
+
+    <div className="book-form-actions">
+      <button className="primary-btn" type="submit">
+        {bookForm.id ? "Lưu thay đổi" : "＋ Thêm sách"}
+      </button>
+
+      {bookForm.id && (
+        <button
+          type="button"
+          className="text-btn"
+          onClick={() =>
+            setBookForm({
+              id: "",
+              title: "",
+              author: "",
+              price: "",
+              stock: "",
+              category_id: "",
+              image_url: "",
+              description: "",
+            })
+          }
+        >
+          Hủy sửa
+        </button>
+      )}
+    </div>
+  </form>
+
+  <div className="book-list-heading">
+    <h3>Sách hiện có</h3>
+    <span>{books.length} sách</span>
+  </div>
+
+  <div className="order-list book-management-list">
+    {books.slice(0, 20).map((b) => (
+      <div key={b.id} className="order-card book-management-card">
+        <div className="order-head">
+          <strong>#{b.id} — {b.title}</strong>
+          <span className="muted">
+            Tồn: {b.stock} • {formatPrice(b.price)}
+          </span>
+        </div>
+
+        <div className="order-actions book-card-actions">
+          <button className="text-btn" onClick={() => editBook(b)}>
+            Sửa / nhập tồn kho
+          </button>
+          <button className="remove-btn" onClick={() => deleteBook(b.id)}>
+            Xóa
+          </button>
+        </div>
+      </div>
+    ))}
+  </div>
+</div>
             <h2 style={{ marginTop: 30 }}>Tài khoản ({adminUsers.length})</h2>
             <div className="cart-items">
               {adminUsers.map((u) => (
