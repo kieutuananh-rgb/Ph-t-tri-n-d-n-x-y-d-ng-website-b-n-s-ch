@@ -1,12 +1,8 @@
-
 const jwt = require("jsonwebtoken");
 
-// ==========================================
-// MIDDLEWARE XÁC THỰC JWT
-// ==========================================
+// Xác thực JWT
 const verifyToken = (req, res, next) => {
     try {
-        // Lấy token từ Header Authorization
         const authHeader = req.headers.authorization;
 
         if (!authHeader || !authHeader.startsWith("Bearer ")) {
@@ -15,7 +11,6 @@ const verifyToken = (req, res, next) => {
             });
         }
 
-        // Tách token khỏi chuỗi Bearer
         const token = authHeader.split(" ")[1];
 
         if (!token) {
@@ -24,15 +19,10 @@ const verifyToken = (req, res, next) => {
             });
         }
 
-        // Xác thực token bằng JWT_SECRET
         const decoded = jwt.verify(token, process.env.JWT_SECRET);
-
-        // Lưu thông tin người dùng vào request
         req.user = decoded;
 
-        // Cho phép tiếp tục xử lý
         next();
-
     } catch (error) {
         return res.status(401).json({
             message: "Token không hợp lệ hoặc đã hết hạn!"
@@ -40,4 +30,15 @@ const verifyToken = (req, res, next) => {
     }
 };
 
-module.exports = { verifyToken };
+// Chỉ cho phép tài khoản Admin
+const requireAdmin = (req, res, next) => {
+    if (req.user?.role !== "admin") {
+        return res.status(403).json({
+            message: "Bạn không có quyền thực hiện chức năng này!"
+        });
+    }
+
+    next();
+};
+
+module.exports = { verifyToken, requireAdmin };

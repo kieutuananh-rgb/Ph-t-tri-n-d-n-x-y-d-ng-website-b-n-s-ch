@@ -949,13 +949,112 @@ button:disabled {
   border-color: #58785f;
 }
 .checkout-payment {
-  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
   margin: 12px 0;
-  background: #f1f5ef;
-  border-radius: 8px;
+  background: #f8fbf8;
+  border: 1px solid #e0e9e2;
+  border-radius: 12px;
   color: #31543d;
 }
-.checkout-payment div { margin-top: 7px; }
+
+.payment-title {
+  display: block;
+  margin-bottom: 2px;
+  color: #24352b;
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.pay-option {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 14px 16px;
+  border: 1.5px solid #dce5df;
+  border-radius: 12px;
+  background: #fff;
+  cursor: pointer;
+  transition: border-color 0.2s ease, background 0.2s ease;
+}
+
+.pay-option:hover {
+  border-color: #8ab69a;
+  background: #f8fcf9;
+}
+
+.pay-option.selected {
+  border-color: #26834a;
+  background: #f0f8f2;
+  box-shadow: 0 0 0 2px rgba(38, 131, 74, 0.08);
+}
+
+.pay-option input[type="radio"] {
+  flex: 0 0 auto;
+  width: 17px;
+  height: 17px;
+  margin: 0;
+  accent-color: #26834a;
+}
+
+.pay-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 40px;
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  background: #edf5ef;
+  font-size: 21px;
+}
+
+.pay-content {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.pay-name {
+  color: #26372c;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.pay-description {
+  color: #718078;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.bank-info {
+  padding: 14px 16px;
+  border: 1px dashed #9cbea7;
+  border-radius: 10px;
+  background: #f6fbf7;
+  color: #344b3b;
+  font-size: 13px;
+  line-height: 1.8;
+}
+
+.bank-info strong {
+  display: block;
+  margin-bottom: 4px;
+  color: #216b3b;
+}
+
+.bank-info small {
+  display: block;
+  margin-top: 6px;
+  color: #718078;
+  line-height: 1.5;
+}
+
 .checkout-cost-row {
   display: flex;
   justify-content: space-between;
@@ -963,6 +1062,24 @@ button:disabled {
   color: #657466;
   font-size: 14px;
   padding: 5px 0;
+}
+
+@media (max-width: 480px) {
+  .pay-option {
+    gap: 9px;
+    padding: 12px;
+  }
+
+  .pay-icon {
+    flex-basis: 34px;
+    width: 34px;
+    height: 34px;
+    font-size: 18px;
+  }
+
+  .pay-name {
+    font-size: 13px;
+  }
 }
 .checkout-cost-row strong { color: #304a36; }
 .checkout-final-total {

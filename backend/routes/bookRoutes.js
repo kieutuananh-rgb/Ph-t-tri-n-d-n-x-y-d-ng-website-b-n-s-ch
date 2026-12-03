@@ -9,19 +9,17 @@ const {
     deleteBook
 } = require("../controllers/bookController");
 
-// Lấy danh sách sách
+const { verifyToken, requireAdmin } = require("../middleware/authMiddleware");
+
+// Xem danh sách sách: công khai
 router.get("/", getBooks);
 
-// Lấy chi tiết sách theo ID
+// Xem chi tiết sách: công khai
 router.get("/:id", getBookById);
 
-// Thêm sách mới
-router.post("/", createBook);
-
-// Cập nhật thông tin sách
-router.put("/:id", updateBook);
-
-// Xóa sách
-router.delete("/:id", deleteBook);
+// Các chức năng quản lý sách: yêu cầu đăng nhập và quyền Admin
+router.post("/", verifyToken, requireAdmin, createBook);
+router.put("/:id", verifyToken, requireAdmin, updateBook);
+router.delete("/:id", verifyToken, requireAdmin, deleteBook);
 
 module.exports = router;

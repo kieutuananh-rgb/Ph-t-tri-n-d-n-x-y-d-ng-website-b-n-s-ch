@@ -936,15 +936,22 @@ throw new Error(data.message || "Xóa sách thất bại.");
           </button>
 
           <button
-            onClick={() => {
-              setShowCart(false);
-              setShowAuth(false);
-              setCurrentPage("home");
-              setSelectedCategory("all");
-            }}
-          >
-            Tất cả sách
-          </button>
+  onClick={() => {
+    setShowCart(false);
+    setShowAuth(false);
+    setCurrentPage("home");
+    setSelectedCategory("all");
+
+    setTimeout(() => {
+      document.getElementById("book-section")?.scrollIntoView({
+        behavior: "smooth",
+        block: "start",
+      });
+    }, 0);
+  }}
+>
+  Tất cả sách
+</button>
 
           <button
             onClick={() => {
@@ -1038,7 +1045,7 @@ throw new Error(data.message || "Xóa sách thất bại.");
           </section>
 
           {/* DANH MỤC */}
-          <section className="category-section">
+          <section className="category-section" id="category-section">
             <div className="section-heading">
               <div>
                 <p className="section-eyebrow">KHO TÀNG TRI THỨC</p>
@@ -1338,19 +1345,55 @@ placeholder="Nhập họ tên người nhận"
                     />
 
                     <div className="checkout-payment">
-                      <strong>Phương thức thanh toán</strong>
-                      <label className="pay-option">
-                        <input type="radio" name="pay" value="COD" checked={paymentMethod === "COD"} onChange={() => setPaymentMethod("COD")} disabled={checkoutLoading} />
-                        <span>🚚 Thanh toán khi nhận hàng (COD)</span>
-                      </label>
-                      <label className="pay-option">
-                        <input type="radio" name="pay" value="BANK" checked={paymentMethod === "BANK"} onChange={() => setPaymentMethod("BANK")} disabled={checkoutLoading} />
-                        <span>🏦 Chuyển khoản ngân hàng (demo)</span>
-                      </label>
-                      {paymentMethod === "BANK" && (
-                        <div className="bank-info">Vietcombank — STK: 123456789 — Chủ TK: BOOKSTORE.<br />Nội dung: TEN + SDT đặt hàng. (Demo, chưa trừ tiền thật)</div>
-                      )}
-                    </div>
+  <strong className="payment-title">Phương thức thanh toán</strong>
+
+  <label className={`pay-option ${paymentMethod === "COD" ? "selected" : ""}`}>
+    <input
+      type="radio"
+      name="pay"
+      value="COD"
+      checked={paymentMethod === "COD"}
+      onChange={() => setPaymentMethod("COD")}
+      disabled={checkoutLoading}
+    />
+
+    <span className="pay-icon">🚚</span>
+
+    <span className="pay-content">
+      <span className="pay-name">Thanh toán khi nhận hàng</span>
+      <span className="pay-description">Bạn thanh toán khi sách được giao đến</span>
+    </span>
+  </label>
+
+  <label className={`pay-option ${paymentMethod === "BANK" ? "selected" : ""}`}>
+    <input
+      type="radio"
+      name="pay"
+      value="BANK"
+      checked={paymentMethod === "BANK"}
+      onChange={() => setPaymentMethod("BANK")}
+      disabled={checkoutLoading}
+    />
+
+    <span className="pay-icon">🏦</span>
+
+    <span className="pay-content">
+      <span className="pay-name">Chuyển khoản ngân hàng</span>
+      <span className="pay-description">Thanh toán mô phỏng, chưa trừ tiền thật</span>
+    </span>
+  </label>
+
+  {paymentMethod === "BANK" && (
+    <div className="bank-info">
+      <strong>Thông tin chuyển khoản (demo)</strong>
+      <div>Ngân hàng: Vietcombank</div>
+      <div>Số tài khoản: 123456789</div>
+      <div>Chủ tài khoản: BOOKSTORE</div>
+      <div>Nội dung: TEN + SDT đặt hàng</div>
+      <small>Đây là thông tin mô phỏng, chưa thực hiện giao dịch thật.</small>
+    </div>
+  )}
+</div>
 
                     <div className="checkout-cost-row">
                       <span>Tiền sách</span>
