@@ -2,11 +2,12 @@ import React, { useState, useEffect } from 'react';
 
 const API_URL = 'http://localhost:5000/api';
 
+// Tạo session_id cục bộ cho khách hàng ở phiên bản V1.0 (chưa có đăng nhập)
 function getSessionId() {
-  let sid = localStorage.getItem('bookstore_v2_session');
+  let sid = localStorage.getItem('bookstore_v1_session');
   if (!sid) {
     sid = 'sess_' + Math.random().toString(36).substring(2, 12);
-    localStorage.setItem('bookstore_v2_session', sid);
+    localStorage.setItem('bookstore_v1_session', sid);
   }
   return sid;
 }
@@ -15,45 +16,25 @@ function formatVND(amount) {
   return Number(amount || 0).toLocaleString('vi-VN') + ' đ';
 }
 
-function formatDateTime(dt) {
-  if (!dt) return '';
-  return new Date(dt).toLocaleString('vi-VN');
-}
-
-function getStatusBadgeStyle(status) {
-  switch (status) {
-    case 'Chờ xác nhận':
-      return { background: '#FEF3C7', color: '#92400E', border: '1px solid #F59E0B' };
-    case 'Đang chuẩn bị hàng':
-      return { background: '#E0F2FE', color: '#075985', border: '1px solid #0284C7' };
-    case 'Đang giao':
-      return { background: '#EDE9FE', color: '#5B21B6', border: '1px solid #7C3AED' };
-    case 'Hoàn thành':
-      return { background: '#DCFCE7', color: '#166534', border: '1px solid #16A34A' };
-    case 'Đã hủy':
-      return { background: '#FEE2E2', color: '#991B1B', border: '1px solid #DC2626' };
-    default:
-      return { background: '#F3F4F6', color: '#374151' };
-  }
-}
-
 export default function App() {
   const sessionId = getSessionId();
 
-  // Điều hướng trang: home | detail | cart | checkout | track | admin
+  // Điều hướng trang: home | detail | cart | checkout | admin
   const [page, setPage] = useState('home');
-  const [adminTab, setAdminTab] = useState('orders'); // orders | books | categories
+  const [adminTab, setAdminTab] = useState('books'); // categories | books
 
-  // Dữ liệu V1.0 (Danh mục, Sách, Giỏ hàng)
+  // Dữ liệu hệ thống
   const [categories, setCategories] = useState([]);
   const [books, setBooks] = useState([]);
   const [selectedCategory, setSelectedCategory] = useState('');
   const [searchInput, setSearchInput] = useState('');
   const [selectedBook, setSelectedBook] = useState(null);
   const [detailQty, setDetailQty] = useState(1);
+
+  // Giỏ hàng
   const [cart, setCart] = useState({ items: [], total_items: 0, items_total: 0 });
 
-  // Đặt hàng V1.0
+  // Đặt hàng (US05.01, US05.02, US05.03)
   const [checkoutForm, setCheckoutForm] = useState({
     receiver_name: '',
     receiver_phone: '',
@@ -62,8 +43,10 @@ export default function App() {
   });
   const [orderSuccess, setOrderSuccess] = useState(null);
 
-  // Quản trị Danh mục & Sách V1.0
+  // Quản trị Danh mục (US01.01, US01.02)
   const [catForm, setCatForm] = useState({ category_name: '', description: '' });
+
+  // Quản trị Sách & Tồn kho (US02.01, US02.02, US02.03)
   const [bookForm, setBookForm] = useState({
     category_id: '',
     title: '',
@@ -76,18 +59,6 @@ export default function App() {
   const [editingBookId, setEditingBookId] = useState(null);
   const [stockInputs, setStockInputs] = useState({});
 
-  // Dữ liệu V2.0: Quản lý & Tra cứu đơn hàng
-  const [adminOrders, setAdminOrders] = useState([]);
-  const [orderFilterStatus, setOrderFilterStatus] = useState('');
-  const [orderSearchKeyword, setOrderSearchKeyword] = useState('');
-  const [selectedOrderDetail, setSelectedOrderDetail] = useState(null);
-  const [statusNote, setStatusNote] = useState('');
-
-  // Tra cứu đơn phía khách hàng (V2.0)
-  const [trackKeyword, setTrackKeyword] = useState('');
-  const [customerOrders, setCustomerOrders] = useState([]);
-  const [trackedOrderDetail, setTrackedOrderDetail] = useState(null);
-
   // Thông báo trạng thái
   const [toast, setToast] = useState({ type: '', text: '' });
   const showToast = (type, text) => {
@@ -95,7 +66,7 @@ export default function App() {
     setTimeout(() => setToast({ type: '', text: '' }), 4000);
   };
 
-  // ==================== API LOADERS ====================
+  // Tải danh mục
   const fetchCategories = async () => {
     try {
       const res = await fetch(`${API_URL}/categories`);
@@ -109,6 +80,7 @@ export default function App() {
     }
   };
 
+  // Tải danh sách sách
   const fetchBooks = async (search = searchInput, catId = selectedCategory) => {
     try {
       const params = new URLSearchParams();
@@ -125,10 +97,11 @@ export default function App() {
       });
       setStockInputs(stocks);
     } catch {
-      showToast('error', 'Lỗi tải danh sách sách');
+      showToast('error', 'Lỗi tải danh sách sách từ cơ sở dữ liệu');
     }
   };
 
+  // Tải giỏ hàng
   const fetchCart = async () => {
     try {
       const res = await fetch(`${API_URL}/cart?session_id=${sessionId}`);
@@ -143,46 +116,14 @@ export default function App() {
     }
   };
 
-  // V2.0: Tải toàn bộ đơn hàng cho Admin
-  const fetchAdminOrders = async (status = orderFilterStatus, keyword = orderSearchKeyword) => {
-    try {
-      const params = new URLSearchParams();
-      if (status) params.append('status', status);
-      if (keyword.trim()) params.append('keyword', keyword.trim());
-      const res = await fetch(`${API_URL}/orders?${params.toString()}`);
-      const data = await res.json();
-      setAdminOrders(Array.isArray(data) ? data : []);
-    } catch {
-      showToast('error', 'Lỗi tải danh sách đơn hàng');
-    }
-  };
-
-  // V2.0: Tải đơn hàng của khách (theo session hiện tại hoặc từ khóa tra cứu)
-  const fetchCustomerOrders = async (kw = trackKeyword) => {
-    try {
-      const params = new URLSearchParams();
-      if (kw.trim()) {
-        params.append('keyword', kw.trim());
-      } else {
-        params.append('session_id', sessionId);
-      }
-      const res = await fetch(`${API_URL}/orders?${params.toString()}`);
-      const data = await res.json();
-      setCustomerOrders(Array.isArray(data) ? data : []);
-    } catch {
-      showToast('error', 'Lỗi tra cứu đơn hàng');
-    }
-  };
-
+  // Tự động tải dữ liệu khi khởi động trang
   useEffect(() => {
     fetchCategories();
     fetchBooks('', '');
     fetchCart();
-    fetchAdminOrders('', '');
-    fetchCustomerOrders('');
   }, []);
 
-  // ==================== HANDLERS V1.0 ====================
+  // US03.02: Tìm kiếm sách
   const handleSearch = (e) => {
     e.preventDefault();
     setPage('home');
@@ -195,6 +136,7 @@ export default function App() {
     fetchBooks(searchInput, catId);
   };
 
+  // US03.03: Xem chi tiết sách
   const handleViewDetail = async (bookId) => {
     try {
       const res = await fetch(`${API_URL}/books/${bookId}`);
@@ -208,6 +150,7 @@ export default function App() {
     }
   };
 
+  // US04.01: Thêm vào giỏ hàng
   const handleAddToCart = async (bookId, quantity = 1) => {
     try {
       const res = await fetch(`${API_URL}/cart/items`, {
@@ -224,6 +167,7 @@ export default function App() {
     }
   };
 
+  // US04.02: Thay đổi số lượng trong giỏ hàng
   const handleUpdateCartQty = async (itemId, newQty) => {
     if (newQty <= 0) return;
     try {
@@ -240,6 +184,7 @@ export default function App() {
     }
   };
 
+  // US04.03: Xóa sản phẩm khỏi giỏ hàng
   const handleRemoveCartItem = async (itemId) => {
     try {
       const res = await fetch(`${API_URL}/cart/items/${itemId}`, { method: 'DELETE' });
@@ -252,16 +197,21 @@ export default function App() {
     }
   };
 
+  // US05.02: Tính phí ship tự động
   const shippingFee = cart.items_total >= 300000 || cart.items_total === 0 ? 0 : 30000;
   const grandTotal = Number(cart.items_total) + shippingFee;
 
+  // US05.01, US05.02, US05.03: Xác nhận đặt hàng
   const handlePlaceOrder = async (e) => {
     e.preventDefault();
     try {
       const res = await fetch(`${API_URL}/orders`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ session_id: sessionId, ...checkoutForm }),
+        body: JSON.stringify({
+          session_id: sessionId,
+          ...checkoutForm,
+        }),
       });
       const data = await res.json();
       if (!res.ok) return showToast('error', data.message);
@@ -274,14 +224,13 @@ export default function App() {
       });
       fetchCart();
       fetchBooks();
-      fetchAdminOrders();
-      fetchCustomerOrders('');
       showToast('success', 'Đặt hàng thành công!');
     } catch {
       showToast('error', 'Lỗi khi gửi đơn hàng');
     }
   };
 
+  // US01.01: Thêm danh mục
   const handleAddCategory = async (e) => {
     e.preventDefault();
     try {
@@ -300,6 +249,7 @@ export default function App() {
     }
   };
 
+  // US01.02: Xóa danh mục
   const handleDeleteCategory = async (id, name) => {
     if (!window.confirm(`Bạn có chắc muốn xóa danh mục "${name}"?`)) return;
     try {
@@ -313,6 +263,7 @@ export default function App() {
     }
   };
 
+  // US02.01 & US02.03: Thêm hoặc Cập nhật sách
   const handleSaveBook = async (e) => {
     e.preventDefault();
     try {
@@ -357,6 +308,7 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
+  // US02.02: Cập nhật tồn kho nhanh
   const handleUpdateStock = async (bookId) => {
     try {
       const res = await fetch(`${API_URL}/books/${bookId}/stock`, {
@@ -370,70 +322,6 @@ export default function App() {
       fetchBooks();
     } catch {
       showToast('error', 'Lỗi cập nhật tồn kho');
-    }
-  };
-
-  // ==================== HANDLERS V2.0 (ĐƠN HÀNG & TRẠNG THÁI) ====================
-  const handleViewOrderDetail = async (orderId, target = 'admin') => {
-    try {
-      const res = await fetch(`${API_URL}/orders/${orderId}`);
-      const data = await res.json();
-      if (!res.ok) return showToast('error', data.message);
-      if (target === 'admin') {
-        setSelectedOrderDetail(data);
-        setStatusNote('');
-      } else {
-        setTrackedOrderDetail(data);
-      }
-    } catch {
-      showToast('error', 'Lỗi tải chi tiết đơn hàng');
-    }
-  };
-
-  const handleUpdateOrderStatus = async (orderId, newStatus) => {
-    if (
-      newStatus === 'Đã hủy' &&
-      !window.confirm(`Xác nhận HỦY đơn #DH${orderId}? Hệ thống sẽ tự động hoàn trả lại tồn kho.`)
-    ) {
-      return;
-    }
-    try {
-      const res = await fetch(`${API_URL}/orders/${orderId}/status`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ status: newStatus, note: statusNote }),
-      });
-      const data = await res.json();
-      if (!res.ok) return showToast('error', data.message);
-      showToast('success', data.message);
-      setStatusNote('');
-      fetchAdminOrders();
-      fetchBooks(); // Cập nhật lại tồn kho nếu vừa hủy đơn
-      handleViewOrderDetail(orderId, 'admin');
-    } catch {
-      showToast('error', 'Lỗi cập nhật trạng thái đơn hàng');
-    }
-  };
-  // V2.0: Khách hàng tự hủy đơn (chỉ khi Chờ xác nhận)
-  const handleCancelOrderByCustomer = async (orderId) => {
-    if (!window.confirm(`Bạn có chắc muốn hủy đơn hàng #DH${orderId}?`)) return;
-    try {
-      const res = await fetch(`${API_URL}/orders/${orderId}/status`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ status: 'Đã hủy', note: 'Khách hàng tự hủy đơn hàng' }),
-      });
-      const data = await res.json();
-      if (!res.ok) return showToast('error', data.message);
-      showToast('success', `Đã hủy đơn hàng #DH${orderId} thành công`);
-      fetchCustomerOrders(trackKeyword);
-      fetchAdminOrders();
-      fetchBooks(); // Cập nhật lại tồn kho trên trang chủ
-      if (trackedOrderDetail?.order_id === orderId) {
-        handleViewOrderDetail(orderId, 'customer');
-      }
-    } catch {
-      showToast('error', 'Lỗi khi hủy đơn hàng');
     }
   };
 
@@ -487,44 +375,74 @@ export default function App() {
               Giỏ hàng ({cart.total_items || 0})
             </button>
             <button
-              className={`nav-link ${page === 'track' ? 'active' : ''}`}
-              onClick={() => {
-                setPage('track');
-                setTrackedOrderDetail(null);
-                fetchCustomerOrders('');
-              }}
-            >
-              🚚 Tra cứu đơn hàng
-            </button>
-            <button
               className={`nav-link ${page === 'admin' ? 'active' : ''}`}
-              onClick={() => {
-                setPage('admin');
-                fetchAdminOrders();
-              }}
+              onClick={() => setPage('admin')}
             >
-              🛠️ Quản trị hệ thống (V2.0)
+              🛠️ Quản trị sách & Danh mục
             </button>
           </nav>
         </div>
       </header>
 
       <main className="container">
+                {/* Thông báo phản hồi nổi (Toast popup) */}
         {toast.text && (
-          <div className={`alert ${toast.type === 'error' ? 'alert-error' : 'alert-success'}`}>
-            {toast.text}
+          <div
+            style={{
+              position: 'fixed',
+              top: 20,
+              right: 20,
+              zIndex: 9999,
+              minWidth: 280,
+              maxWidth: 420,
+              padding: '12px 16px',
+              borderRadius: 10,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 12,
+              fontWeight: 600,
+              fontSize: 14,
+              boxShadow: '0 8px 24px rgba(0,0,0,0.16)',
+              background: toast.type === 'error' ? '#FEE2E2' : '#DCFCE7',
+              color: toast.type === 'error' ? '#991B1B' : '#166534',
+              border: `1px solid ${toast.type === 'error' ? '#EF4444' : '#22C55E'}`,
+            }}
+          >
+            <span>
+              {toast.type === 'error' ? '❌ ' : '✅ '}
+              {toast.text}
+            </span>
+            <button
+              type="button"
+              onClick={() => setToast({ type: '', text: '' })}
+              style={{
+                background: 'transparent',
+                border: 'none',
+                color: 'inherit',
+                fontSize: 18,
+                fontWeight: 700,
+                cursor: 'pointer',
+                lineHeight: 1,
+                padding: 0,
+              }}
+              aria-label="Đóng thông báo"
+            >
+              ×
+            </button>
           </div>
         )}
 
-        {/* ==================== 1. TRANG CHỦ (V1.0) ==================== */}
+
+        {/* ==================== TRANG CHỦ ==================== */}
         {page === 'home' && (
           <>
             <section className="hero">
               <div>
-                <div className="hero-tag">KHÔNG GIAN TRI THỨC • PHIÊN BẢN V2.0</div>
+                <div className="hero-tag">KHÔNG GIAN TRI THỨC • PHIÊN BẢN V1.0</div>
                 <h1>MỞ THẾ GIỚI QUA TỪNG TRANG SÁCH</h1>
                 <p>
-                  Khám phá kho sách phong phú, đặt hàng trực tuyến và theo dõi hành trình đơn hàng theo thời gian thực.
+                  Tìm kiếm những cuốn sách hay, truyền cảm hứng và đồng hành cùng bạn trên hành trình phát triển.
                 </p>
                 <button
                   className="btn-accent"
@@ -536,6 +454,7 @@ export default function App() {
               <div className="hero-art">📖</div>
             </section>
 
+            {/* Bộ lọc danh mục */}
             <div className="category-bar" id="book-list">
               <button
                 className={`cat-pill ${selectedCategory === '' ? 'active' : ''}`}
@@ -554,6 +473,7 @@ export default function App() {
               ))}
             </div>
 
+            {/* Danh sách sách */}
             {books.length === 0 ? (
               <div className="panel" style={{ textAlign: 'center', padding: 40 }}>
                 <p style={{ color: 'var(--muted)' }}>Không tìm thấy sách phù hợp hoặc chưa có sách mở bán.</p>
@@ -595,7 +515,7 @@ export default function App() {
           </>
         )}
 
-        {/* ==================== 2. CHI TIẾT SÁCH (V1.0) ==================== */}
+        {/* ==================== CHI TIẾT SÁCH (US03.03) ==================== */}
         {page === 'detail' && selectedBook && (
           <div className="panel">
             <button className="btn-outline" onClick={() => setPage('home')} style={{ marginBottom: 20 }}>
@@ -655,7 +575,7 @@ export default function App() {
           </div>
         )}
 
-        {/* ==================== 3. GIỎ HÀNG (V1.0) ==================== */}
+        {/* ==================== GIỎ HÀNG (US04.01 - US04.03) ==================== */}
         {page === 'cart' && (
           <div className="cart-layout">
             <div className="panel" style={{ margin: 0 }}>
@@ -739,7 +659,7 @@ export default function App() {
           </div>
         )}
 
-        {/* ==================== 4. ĐẶT HÀNG (V1.0) ==================== */}
+        {/* ==================== ĐẶT HÀNG (US05.01 - US05.03) ==================== */}
         {page === 'checkout' && (
           <div className="panel" style={{ maxWidth: 680, margin: '24px auto' }}>
             {orderSuccess ? (
@@ -750,22 +670,11 @@ export default function App() {
                   Mã đơn hàng của bạn: <strong>#DH{orderSuccess.order_id}</strong>
                 </p>
                 <p style={{ color: 'var(--muted)', marginBottom: 20 }}>
-                  Tổng thanh toán: <strong>{formatVND(orderSuccess.total_amount)}</strong>
+                  Tổng thanh toán: <strong>{formatVND(orderSuccess.total_amount)}</strong> (Đã trừ tồn kho tự động)
                 </p>
-                <div style={{ display: 'flex', gap: 12, justifyContent: 'center' }}>
-                  <button
-                    className="btn-primary"
-                    onClick={() => {
-                      setPage('track');
-                      handleViewOrderDetail(orderSuccess.order_id, 'customer');
-                    }}
-                  >
-                    Theo dõi đơn hàng #DH{orderSuccess.order_id}
-                  </button>
-                  <button className="btn-outline" onClick={() => setPage('home')}>
-                    Về trang chủ
-                  </button>
-                </div>
+                <button className="btn-primary" onClick={() => setPage('home')}>
+                  Về trang chủ tiếp tục mua sách
+                </button>
               </div>
             ) : (
               <form onSubmit={handlePlaceOrder}>
@@ -824,7 +733,11 @@ export default function App() {
                     className={`payment-option ${checkoutForm.payment_method === 'COD' ? 'selected' : ''}`}
                     onClick={() => setCheckoutForm({ ...checkoutForm, payment_method: 'COD' })}
                   >
-                    <input type="radio" checked={checkoutForm.payment_method === 'COD'} onChange={() => {}} />
+                    <input
+                      type="radio"
+                      checked={checkoutForm.payment_method === 'COD'}
+                      onChange={() => {}}
+                    />
                     <span>🚚 Thanh toán khi nhận hàng (COD)</span>
                   </div>
                   <div
@@ -867,199 +780,13 @@ export default function App() {
           </div>
         )}
 
-        {/* ==================== 5. TRA CỨU & LỊCH SỬ ĐƠN HÀNG (MỚI Ở V2.0) ==================== */}
-        {page === 'track' && (
-          <div className="panel">
-            <h2 style={{ marginBottom: 8 }}>Tra cứu & Theo dõi trạng thái đơn hàng</h2>
-            <p style={{ color: 'var(--muted)', fontSize: 14, marginBottom: 20 }}>
-              Nhập Mã đơn hàng (VD: 1 hoặc #DH1) hoặc Số điện thoại đặt hàng để kiểm tra tiến độ giao hàng.
-            </p>
-
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                setTrackedOrderDetail(null);
-                fetchCustomerOrders(trackKeyword);
-              }}
-              style={{ display: 'flex', gap: 10, marginBottom: 24, maxWidth: 560 }}
-            >
-              <input
-                type="text"
-                className="form-control"
-                placeholder="Nhập mã đơn (#DH...) hoặc số điện thoại (VD: 0987654321)..."
-                value={trackKeyword}
-                onChange={(e) => setTrackKeyword(e.target.value)}
-              />
-              <button type="submit" className="btn-primary" style={{ whiteSpace: 'nowrap' }}>
-                Tra cứu đơn
-              </button>
-            </form>
-
-            {trackedOrderDetail ? (
-              <div style={{ border: '1px solid var(--border)', borderRadius: 12, padding: 20 }}>
-                <button
-                  className="btn-outline"
-                  onClick={() => setTrackedOrderDetail(null)}
-                  style={{ marginBottom: 16 }}
-                >
-                  ← Quay lại danh sách đơn
-                </button>
-
-                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
-                  <h3>Chi tiết đơn hàng #DH{trackedOrderDetail.order_id}</h3>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                    <span
-                      style={{
-                        padding: '6px 14px',
-                        borderRadius: 999,
-                        fontWeight: 700,
-                        fontSize: 13,
-                        ...getStatusBadgeStyle(trackedOrderDetail.status),
-                      }}
-                    >
-                      {trackedOrderDetail.status}
-                    </span>
-                    {trackedOrderDetail.status === 'Chờ xác nhận' && (
-                      <button
-                        className="btn-danger"
-                        style={{ padding: '6px 12px', fontSize: 13 }}
-                        onClick={() => handleCancelOrderByCustomer(trackedOrderDetail.order_id)}
-                      >
-                        ✕ Hủy đơn hàng
-                      </button>
-                    )}
-                  </div>
-                </div>
-
-
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 20, marginBottom: 20 }}>
-                  <div style={{ background: '#F9FAFB', padding: 14, borderRadius: 10 }}>
-                    <div style={{ fontWeight: 700, marginBottom: 8 }}>Thông tin nhận hàng</div>
-                    <div>Người nhận: <strong>{trackedOrderDetail.receiver_name}</strong></div>
-                    <div>Số điện thoại: {trackedOrderDetail.receiver_phone}</div>
-                    <div>Địa chỉ: {trackedOrderDetail.shipping_address}</div>
-                    <div>Thanh toán: {trackedOrderDetail.payment_method}</div>
-                  </div>
-
-                  <div style={{ background: '#F9FAFB', padding: 14, borderRadius: 10 }}>
-                    <div style={{ fontWeight: 700, marginBottom: 8 }}>Lịch sử trạng thái đơn hàng</div>
-                    {trackedOrderDetail.history?.map((h) => (
-                      <div
-                        key={h.history_id}
-                        style={{
-                          borderLeft: '3px solid var(--primary)',
-                          paddingLeft: 10,
-                          marginBottom: 10,
-                          fontSize: 13,
-                        }}
-                      >
-                        <div style={{ fontWeight: 700, color: 'var(--primary)' }}>{h.status}</div>
-                        <div style={{ color: '#374151' }}>{h.note}</div>
-                        <div style={{ color: 'var(--muted)', fontSize: 11 }}>{formatDateTime(h.updated_at)}</div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-
-                <table>
-                  <thead>
-                    <tr>
-                      <th>Sách</th>
-                      <th>Đơn giá</th>
-                      <th>Số lượng</th>
-                      <th>Thành tiền</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {trackedOrderDetail.items?.map((item) => (
-                      <tr key={item.order_item_id}>
-                        <td><strong>{item.title}</strong></td>
-                        <td>{formatVND(item.unit_price)}</td>
-                        <td>{item.quantity}</td>
-                        <td><strong>{formatVND(item.subtotal)}</strong></td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-                <div style={{ textAlign: 'right', marginTop: 14, fontSize: 16 }}>
-                  Phí vận chuyển: <strong>{formatVND(trackedOrderDetail.shipping_fee)}</strong> • Tổng cộng:{' '}
-                  <strong style={{ color: 'var(--primary)', fontSize: 19 }}>
-                    {formatVND(trackedOrderDetail.total_amount)}
-                  </strong>
-                </div>
-              </div>
-            ) : customerOrders.length === 0 ? (
-              <p style={{ color: 'var(--muted)' }}>
-                Chưa có đơn hàng nào khớp tìm kiếm. Bạn có thể nhập thử SĐT mẫu <strong>0987654321</strong> hoặc đặt đơn mới từ trang chủ.
-              </p>
-            ) : (
-              <table>
-                <thead>
-                  <tr>
-                    <th>Mã đơn</th>
-                    <th>Người nhận</th>
-                    <th>Ngày đặt</th>
-                    <th>Tổng tiền</th>
-                    <th>Trạng thái</th>
-                    <th>Chi tiết</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {customerOrders.map((o) => (
-                    <tr key={o.order_id}>
-                      <td><strong>#DH{o.order_id}</strong></td>
-                      <td>
-                        <div>{o.receiver_name}</div>
-                        <div style={{ fontSize: 12, color: 'var(--muted)' }}>{o.receiver_phone}</div>
-                      </td>
-                      <td>{formatDateTime(o.created_at)}</td>
-                      <td><strong>{formatVND(o.total_amount)}</strong></td>
-                      <td>
-                        <span
-                          style={{
-                            padding: '4px 10px',
-                            borderRadius: 999,
-                            fontSize: 12,
-                            fontWeight: 700,
-                            ...getStatusBadgeStyle(o.status),
-                          }}
-                        >
-                          {o.status}
-                        </span>
-                      </td>
-                      <td>
-                        <button
-                          className="btn-outline"
-                          onClick={() => handleViewOrderDetail(o.order_id, 'customer')}
-                        >
-                          Xem hành trình
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            )}
-          </div>
-        )}
-
-        {/* ==================== 6. QUẢN TRỊ HỆ THỐNG (V1.0 + V2.0) ==================== */}
+        {/* ==================== QUẢN TRỊ V1.0 (EPIC 01 & EPIC 02) ==================== */}
         {page === 'admin' && (
           <div className="admin-layout">
             <aside className="sidebar">
               <div style={{ fontWeight: 700, marginBottom: 12, color: 'var(--primary)' }}>
-                PHÂN HỆ QUẢN LÝ (V2.0)
+                PHÂN HỆ QUẢN LÝ (V1.0)
               </div>
-              <button
-                className={`sidebar-btn ${adminTab === 'orders' ? 'active' : ''}`}
-                onClick={() => {
-                  setAdminTab('orders');
-                  setSelectedOrderDetail(null);
-                  fetchAdminOrders();
-                }}
-              >
-                📦 Quản lý đơn hàng
-              </button>
               <button
                 className={`sidebar-btn ${adminTab === 'books' ? 'active' : ''}`}
                 onClick={() => setAdminTab('books')}
@@ -1075,214 +802,7 @@ export default function App() {
             </aside>
 
             <div>
-              {/* TAB QUẢN LÝ ĐƠN HÀNG (MỚI Ở V2.0) */}
-              {adminTab === 'orders' && (
-                <div className="panel" style={{ margin: 0 }}>
-                  <h2 style={{ marginBottom: 16 }}>Quản lý đơn hàng & Cập nhật trạng thái</h2>
-
-                  {/* Bộ lọc trạng thái */}
-                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 16 }}>
-                    {['', 'Chờ xác nhận', 'Đang chuẩn bị hàng', 'Đang giao', 'Hoàn thành', 'Đã hủy'].map((st) => (
-                      <button
-                        key={st || 'ALL'}
-                        className={`cat-pill ${orderFilterStatus === st ? 'active' : ''}`}
-                        onClick={() => {
-                          setOrderFilterStatus(st);
-                          setSelectedOrderDetail(null);
-                          fetchAdminOrders(st, orderSearchKeyword);
-                        }}
-                      >
-                        {st || 'Tất cả đơn hàng'}
-                      </button>
-                    ))}
-                  </div>
-
-                  {/* Tìm kiếm đơn */}
-                  <form
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      setSelectedOrderDetail(null);
-                      fetchAdminOrders(orderFilterStatus, orderSearchKeyword);
-                    }}
-                    style={{ display: 'flex', gap: 10, marginBottom: 20, maxWidth: 480 }}
-                  >
-                    <input
-                      type="text"
-                      className="form-control"
-                      placeholder="Tìm mã đơn (#DH...), tên khách hoặc SĐT..."
-                      value={orderSearchKeyword}
-                      onChange={(e) => setOrderSearchKeyword(e.target.value)}
-                    />
-                    <button type="submit" className="btn-primary">
-                      Tìm
-                    </button>
-                  </form>
-
-                  {selectedOrderDetail ? (
-                    <div style={{ border: '1px solid var(--border)', borderRadius: 12, padding: 20 }}>
-                      <button
-                        className="btn-outline"
-                        onClick={() => setSelectedOrderDetail(null)}
-                        style={{ marginBottom: 16 }}
-                      >
-                        ← Quay lại danh sách đơn hàng
-                      </button>
-
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
-                        <h3>Xử lý đơn hàng #DH{selectedOrderDetail.order_id}</h3>
-                        <span
-                          style={{
-                            padding: '6px 14px',
-                            borderRadius: 999,
-                            fontWeight: 700,
-                            fontSize: 13,
-                            ...getStatusBadgeStyle(selectedOrderDetail.status),
-                          }}
-                        >
-                          {selectedOrderDetail.status}
-                        </span>
-                      </div>
-
-                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 20, marginBottom: 20 }}>
-                        <div style={{ background: '#F9FAFB', padding: 14, borderRadius: 10 }}>
-                          <div style={{ fontWeight: 700, marginBottom: 8 }}>Thông tin khách hàng</div>
-                          <div>Người nhận: <strong>{selectedOrderDetail.receiver_name}</strong></div>
-                          <div>SĐT: {selectedOrderDetail.receiver_phone}</div>
-                          <div>Địa chỉ: {selectedOrderDetail.shipping_address}</div>
-                          <div>Thanh toán: {selectedOrderDetail.payment_method}</div>
-                        </div>
-
-                        <div style={{ background: '#F9FAFB', padding: 14, borderRadius: 10 }}>
-                          <div style={{ fontWeight: 700, marginBottom: 8 }}>Cập nhật trạng thái đơn</div>
-                          {selectedOrderDetail.status === 'Hoàn thành' || selectedOrderDetail.status === 'Đã hủy' ? (
-                            <p style={{ color: 'var(--muted)', fontSize: 13 }}>
-                              Đơn hàng đã kết thúc ở trạng thái <strong>{selectedOrderDetail.status}</strong>.
-                            </p>
-                          ) : (
-                            <>
-                              <input
-                                type="text"
-                                className="form-control"
-                                placeholder="Ghi chú cập nhật (tùy chọn)..."
-                                value={statusNote}
-                                onChange={(e) => setStatusNote(e.target.value)}
-                                style={{ marginBottom: 10 }}
-                              />
-                              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-                                {['Đang chuẩn bị hàng', 'Đang giao', 'Hoàn thành'].map((nextSt) => (
-                                  <button
-                                    key={nextSt}
-                                    className="btn-primary"
-                                    style={{ padding: '6px 12px', fontSize: 13 }}
-                                    disabled={selectedOrderDetail.status === nextSt}
-                                    onClick={() => handleUpdateOrderStatus(selectedOrderDetail.order_id, nextSt)}
-                                  >
-                                    → {nextSt}
-                                  </button>
-                                ))}
-                                <button
-                                  className="btn-danger"
-                                  style={{ padding: '6px 12px', fontSize: 13 }}
-                                  onClick={() => handleUpdateOrderStatus(selectedOrderDetail.order_id, 'Đã hủy')}
-                                >
-                                  ✕ Hủy đơn (Hoàn kho)
-                                </button>
-                              </div>
-                            </>
-                          )}
-                        </div>
-                      </div>
-
-                      <h4 style={{ marginBottom: 8 }}>Danh sách sách trong đơn</h4>
-                      <table style={{ marginBottom: 20 }}>
-                        <thead>
-                          <tr>
-                            <th>Sách</th>
-                            <th>Đơn giá</th>
-                            <th>SL</th>
-                            <th>Thành tiền</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {selectedOrderDetail.items?.map((item) => (
-                            <tr key={item.order_item_id}>
-                              <td><strong>{item.title}</strong></td>
-                              <td>{formatVND(item.unit_price)}</td>
-                              <td>{item.quantity}</td>
-                              <td><strong>{formatVND(item.subtotal)}</strong></td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-
-                      <h4 style={{ marginBottom: 8 }}>Nhật ký thay đổi trạng thái (OrderStatusHistory)</h4>
-                      {selectedOrderDetail.history?.map((h) => (
-                        <div
-                          key={h.history_id}
-                          style={{
-                            borderLeft: '3px solid var(--primary)',
-                            paddingLeft: 12,
-                            marginBottom: 8,
-                            fontSize: 13,
-                          }}
-                        >
-                          <strong>{h.status}</strong> — {h.note}{' '}
-                          <span style={{ color: 'var(--muted)' }}>({formatDateTime(h.updated_at)})</span>
-                        </div>
-                      ))}
-                    </div>
-                  ) : (
-                    <table>
-                      <thead>
-                        <tr>
-                          <th>Mã đơn</th>
-                          <th>Khách hàng</th>
-                          <th>Thời gian đặt</th>
-                          <th>Tổng tiền</th>
-                          <th>Trạng thái</th>
-                          <th>Thao tác</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {adminOrders.map((o) => (
-                          <tr key={o.order_id}>
-                            <td><strong>#DH{o.order_id}</strong></td>
-                            <td>
-                              <div><strong>{o.receiver_name}</strong></div>
-                              <div style={{ fontSize: 12, color: 'var(--muted)' }}>{o.receiver_phone}</div>
-                            </td>
-                            <td>{formatDateTime(o.created_at)}</td>
-                            <td><strong>{formatVND(o.total_amount)}</strong></td>
-                            <td>
-                              <span
-                                style={{
-                                  padding: '4px 10px',
-                                  borderRadius: 999,
-                                  fontSize: 12,
-                                  fontWeight: 700,
-                                  ...getStatusBadgeStyle(o.status),
-                                }}
-                              >
-                                {o.status}
-                              </span>
-                            </td>
-                            <td>
-                              <button
-                                className="btn-outline"
-                                onClick={() => handleViewOrderDetail(o.order_id, 'admin')}
-                              >
-                                Chi tiết / Xử lý
-                              </button>
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  )}
-                </div>
-              )}
-
-              {/* TAB QUẢN LÝ DANH MỤC (V1.0) */}
+              {/* TAB QUẢN LÝ DANH MỤC (US01.01, US01.02) */}
               {adminTab === 'categories' && (
                 <div className="panel" style={{ margin: 0 }}>
                   <h2 style={{ marginBottom: 16 }}>Quản lý danh mục sách</h2>
@@ -1328,7 +848,9 @@ export default function App() {
                       {categories.map((c) => (
                         <tr key={c.category_id}>
                           <td>{c.category_id}</td>
-                          <td><strong>{c.category_name}</strong></td>
+                          <td>
+                            <strong>{c.category_name}</strong>
+                          </td>
                           <td>{c.description}</td>
                           <td>{c.book_count}</td>
                           <td>
@@ -1346,7 +868,7 @@ export default function App() {
                 </div>
               )}
 
-              {/* TAB QUẢN LÝ SÁCH & TỒN KHO (V1.0) */}
+              {/* TAB QUẢN LÝ SÁCH & TỒN KHO (US02.01 - US02.03) */}
               {adminTab === 'books' && (
                 <div className="panel" style={{ margin: 0 }}>
                   <h2 style={{ marginBottom: 16 }}>
@@ -1517,7 +1039,7 @@ export default function App() {
       </main>
 
       <footer className="footer">
-        Website Bán Sách (BOOKSTORE) — Phiên bản V2.0 (Sprint 1 + Sprint 2) • Nhóm 12 — Đại học Công nghiệp Hà Nội
+        Website Bán Sách (BOOKSTORE) — Phiên bản V1.0 (Sprint 1) • Nhóm 12 — Đại học Công nghiệp Hà Nội
       </footer>
     </div>
   );

@@ -11,19 +11,34 @@ const pool = mysql.createPool({
   host: process.env.DB_HOST || '127.0.0.1',
   user: process.env.DB_USER || 'root',
   password: process.env.DB_PASSWORD || '',
-  database: process.env.DB_NAME || 'bookstore_db2',
+  database: process.env.DB_NAME || 'bookstore_db',
   waitForConnections: true,
   connectionLimit: 10,
 });
 
-// ==================== 1. DANH MỤC (V1.0) ====================
+// Kiểm tra kết nối MySQL khi khởi động
+pool.getConnection()
+  .then((conn) => {
+    console.log('✅ Kết nối MySQL (bookstore_db) thành công!');
+    conn.release();
+  })
+  .catch((err) => {
+    console.error('❌ Lỗi kết nối MySQL:', err.message);
+  });
+
+// ==========================================
+// EPIC 01: QUẢN LÝ DANH MỤC (US01.01, US01.02)
+// ==========================================
+
+// Lấy danh sách danh mục đang hoạt động
 app.get('/api/categories', async (req, res) => {
   try {
     const [rows] = await pool.query(`
-      SELECT c.*, COUNT(b.book_id) AS book_count
+      SELECT c.category_id, c.category_name, c.description,
+             COUNT(b.book_id) AS book_count
       FROM Categories c
-      LEFT JOIN Books b ON c.category_id = b.category_id AND b.is_active = TRUE
-      WHERE c.is_active = TRUE
+      LEFT JOIN Books b ON c.category_id = b.category_id AND b.is_active = 1
+      WHERE c.is_active = 1
       GROUP BY c.category_id
       ORDER BY c.category_id ASC
     `);
@@ -33,62 +48,114 @@ app.get('/api/categories', async (req, res) => {
   }
 });
 
+// US01.01: Thêm mới danh mục sách
 app.post('/api/categories', async (req, res) => {
-  const { category_name, description } = req.body;
-  if (!category_name || !category_name.trim()) {
-    return res.status(400).json({ message: 'Tên danh mục không được để trống' });
-  }
   try {
-    const [result] = await pool.query(
-      'INSERT INTO Categories (category_name, description) VALUES (?, ?)',
-      [category_name.trim(), description || '']
-    );
-    res.status(201).json({ message: 'Thêm danh mục thành công', category_id: result.insertId });
-  } catch (err) {
-    if (err.code === 'ER_DUP_ENTRY') {
-      return res.status(400).json({ message: 'Tên danh mục đã tồn tại' });
+    const category_name = (req.body.category_name || '').trim();
+    const description = (req.body.description || '').trim();
+
+    if (!category_name) {
+      return res.status(400).json({ message: 'Tên danh mục không được để trống' });
     }
+    if (category_name.length > 100) {
+      return res.status(400).json({ message: 'Tên danh mục tối đa 100 ký tự' });
+    }
+
+    // Kiểm tra trùng tên không phân biệt hoa/thường
+    const [existing] = await pool.query(
+      'SELECT category_id, is_active FROM Categories WHERE LOWER(category_name) = LOWER(?)',
+      [category_name]
+    );
+
+    if (existing.length > 0) {
+      if (existing[0].is_active) {
+        return res.status(400).json({ message: 'Tên danh mục đã tồn tại' });
+      } else {
+        // Kích hoạt lại danh mục đã xóa mềm trước đó
+        await pool.query(
+          'UPDATE Categories SET is_active = 1, description = ? WHERE category_id = ?',
+          [description, existing[0].category_id]
+        );
+        return res.status(201).json({
+          message: 'Thêm danh mục thành công',
+          category_id: existing[0].category_id,
+        });
+      }
+    }
+
+    const [result] = await pool.query(
+      'INSERT INTO Categories (category_name, description, is_active) VALUES (?, ?, 1)',
+      [category_name, description]
+    );
+    res.status(201).json({
+      message: 'Thêm danh mục thành công',
+      category_id: result.insertId,
+    });
+  } catch (err) {
     res.status(500).json({ message: 'Lỗi thêm danh mục: ' + err.message });
   }
 });
 
+// US01.02: Xóa danh mục sách (chặn xóa nếu đang chứa sách)
 app.delete('/api/categories/:id', async (req, res) => {
-  const { id } = req.params;
   try {
+    const { id } = req.params;
     const [books] = await pool.query(
-      'SELECT COUNT(*) AS count FROM Books WHERE category_id = ? AND is_active = TRUE',
+      'SELECT COUNT(*) AS total FROM Books WHERE category_id = ? AND is_active = 1',
       [id]
     );
-    if (books[0].count > 0) {
-      return res.status(400).json({ message: 'Không thể xóa danh mục đang có sách hoạt động' });
+
+    if (books[0].total > 0) {
+      return res.status(400).json({
+        message: `Không thể xóa danh mục đang chứa ${books[0].total} đầu sách`,
+      });
     }
-    await pool.query('UPDATE Categories SET is_active = FALSE WHERE category_id = ?', [id]);
+
+    const [result] = await pool.query(
+      'UPDATE Categories SET is_active = 0 WHERE category_id = ?',
+      [id]
+    );
+    if (result.affectedRows === 0) {
+      return res.status(404).json({ message: 'Không tìm thấy danh mục' });
+    }
+
     res.json({ message: 'Xóa danh mục thành công' });
   } catch (err) {
     res.status(500).json({ message: 'Lỗi xóa danh mục: ' + err.message });
   }
 });
 
-// ==================== 2. SÁCH & TỒN KHO (V1.0) ====================
+// =======================================================
+// EPIC 02 & 03: QUẢN LÝ SÁCH, TỒN KHO, TÌM KIẾM & XEM SÁCH
+// =======================================================
+
+// US03.01 & US03.02: Xem danh sách sách đang bán & Tìm kiếm theo tên/tác giả
 app.get('/api/books', async (req, res) => {
-  const { search = '', category_id = '' } = req.query;
   try {
+    const search = (req.query.search || '').trim().toLowerCase();
+    const categoryId = req.query.category_id;
+
     let sql = `
-      SELECT b.*, c.category_name
+      SELECT b.book_id, b.category_id, c.category_name, b.title, b.author,
+             b.price, b.stock, b.image_url, b.description
       FROM Books b
       JOIN Categories c ON b.category_id = c.category_id
-      WHERE b.is_active = TRUE
+      WHERE b.is_active = 1 AND c.is_active = 1
     `;
     const params = [];
-    if (search.trim()) {
-      sql += ' AND (b.title LIKE ? OR b.author LIKE ?)';
-      params.push(`%${search.trim()}%`, `%${search.trim()}%`);
-    }
-    if (category_id) {
+
+    if (categoryId) {
       sql += ' AND b.category_id = ?';
-      params.push(category_id);
+      params.push(categoryId);
     }
+
+    if (search) {
+      sql += ' AND (LOWER(b.title) LIKE ? OR LOWER(b.author) LIKE ?)';
+      params.push(`%${search}%`, `%${search}%`);
+    }
+
     sql += ' ORDER BY b.book_id DESC';
+
     const [rows] = await pool.query(sql, params);
     res.json(rows);
   } catch (err) {
@@ -96,343 +163,415 @@ app.get('/api/books', async (req, res) => {
   }
 });
 
+// US03.03: Xem chi tiết thông tin sách
 app.get('/api/books/:id', async (req, res) => {
   try {
     const [rows] = await pool.query(
-      `SELECT b.*, c.category_name FROM Books b
+      `SELECT b.*, c.category_name
+       FROM Books b
        JOIN Categories c ON b.category_id = c.category_id
-       WHERE b.book_id = ? AND b.is_active = TRUE`,
+       WHERE b.book_id = ? AND b.is_active = 1`,
       [req.params.id]
     );
-    if (rows.length === 0) return res.status(404).json({ message: 'Không tìm thấy sách' });
+
+    if (rows.length === 0) {
+      return res.status(404).json({ message: 'Không tìm thấy sách yêu cầu' });
+    }
     res.json(rows[0]);
   } catch (err) {
     res.status(500).json({ message: 'Lỗi tải chi tiết sách: ' + err.message });
   }
 });
 
+// US02.01: Thêm thông tin sách mới
 app.post('/api/books', async (req, res) => {
-  const { category_id, title, author, price, stock, image_url, description } = req.body;
-  if (!category_id || !title || !author || Number(price) <= 0 || Number(stock) < 0) {
-    return res.status(400).json({ message: 'Vui lòng nhập đầy đủ và hợp lệ thông tin sách' });
-  }
   try {
-    const defaultImg = 'https://images.unsplash.com/photo-1544947950-fa07a98d237f?auto=format&fit=crop&w=500&q=80';
-    const [result] = await pool.query(
-      `INSERT INTO Books (category_id, title, author, price, stock, image_url, description)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`,
-      [category_id, title.trim(), author.trim(), Number(price), Number(stock), image_url || defaultImg, description || '']
+    const title = (req.body.title || '').trim();
+    const author = (req.body.author || '').trim();
+    const price = Number(req.body.price);
+    const stock = Number(req.body.stock);
+    const category_id = Number(req.body.category_id);
+    const image_url =
+      (req.body.image_url || '').trim() ||
+      'https://images.unsplash.com/photo-1544947950-fa07a98d237f?auto=format&fit=crop&w=500&q=80';
+    const description = (req.body.description || '').trim();
+
+    if (!title) {
+      return res.status(400).json({ message: 'Tên sách không được để trống' });
+    }
+    if (!author) {
+      return res.status(400).json({ message: 'Tên tác giả không được để trống' });
+    }
+    if (isNaN(price) || price <= 0) {
+      return res.status(400).json({ message: 'Giá bán phải lớn hơn 0' });
+    }
+    if (!Number.isInteger(stock) || stock < 0) {
+      return res.status(400).json({ message: 'Số lượng tồn kho phải là số nguyên không âm' });
+    }
+    if (!category_id) {
+      return res.status(400).json({ message: 'Vui lòng chọn danh mục hợp lệ' });
+    }
+
+    const [cats] = await pool.query(
+      'SELECT category_id FROM Categories WHERE category_id = ? AND is_active = 1',
+      [category_id]
     );
-    res.status(201).json({ message: 'Thêm sách mới thành công', book_id: result.insertId });
+    if (cats.length === 0) {
+      return res.status(400).json({ message: 'Danh mục không tồn tại' });
+    }
+
+    const [result] = await pool.query(
+      `INSERT INTO Books (category_id, title, author, price, stock, image_url, description, is_active)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 1)`,
+      [category_id, title, author, price, stock, image_url, description]
+    );
+
+    res.status(201).json({
+      message: 'Thêm sách thành công',
+      book_id: result.insertId,
+    });
   } catch (err) {
     res.status(500).json({ message: 'Lỗi thêm sách: ' + err.message });
   }
 });
 
-app.put('/api/books/:id', async (req, res) => {
-  const { category_id, title, author, price, stock, image_url, description } = req.body;
-  if (!category_id || !title || !author || Number(price) <= 0 || Number(stock) < 0) {
-    return res.status(400).json({ message: 'Thông tin cập nhật sách không hợp lệ' });
-  }
-  try {
-    await pool.query(
-      `UPDATE Books SET category_id=?, title=?, author=?, price=?, stock=?, image_url=?, description=?
-       WHERE book_id=?`,
-      [category_id, title.trim(), author.trim(), Number(price), Number(stock), image_url || '', description || '', req.params.id]
-    );
-    res.json({ message: 'Cập nhật thông tin sách thành công' });
-  } catch (err) {
-    res.status(500).json({ message: 'Lỗi cập nhật sách: ' + err.message });
-  }
-});
-
+// US02.02: Điều chỉnh số lượng tồn kho
 app.patch('/api/books/:id/stock', async (req, res) => {
-  const { stock } = req.body;
-  if (stock === undefined || Number(stock) < 0) {
-    return res.status(400).json({ message: 'Số lượng tồn kho phải >= 0' });
-  }
   try {
-    await pool.query('UPDATE Books SET stock = ? WHERE book_id = ?', [Number(stock), req.params.id]);
+    const stock = Number(req.body.stock);
+    if (!Number.isInteger(stock) || stock < 0) {
+      return res.status(400).json({ message: 'Số lượng tồn kho phải là số nguyên không âm' });
+    }
+
+    const [result] = await pool.query(
+      'UPDATE Books SET stock = ? WHERE book_id = ? AND is_active = 1',
+      [stock, req.params.id]
+    );
+    if (result.affectedRows === 0) {
+      return res.status(404).json({ message: 'Không tìm thấy sách' });
+    }
+
     res.json({ message: 'Cập nhật tồn kho thành công' });
   } catch (err) {
     res.status(500).json({ message: 'Lỗi cập nhật tồn kho: ' + err.message });
   }
 });
 
-// ==================== 3. GIỎ HÀNG (V1.0) ====================
+// US02.03: Chỉnh sửa thông tin sách
+app.put('/api/books/:id', async (req, res) => {
+  try {
+    const { id } = req.params;
+    const [existingRows] = await pool.query(
+      'SELECT * FROM Books WHERE book_id = ? AND is_active = 1',
+      [id]
+    );
+    if (existingRows.length === 0) {
+      return res.status(404).json({ message: 'Không tìm thấy sách' });
+    }
+    const oldBook = existingRows[0];
+
+    const title = (req.body.title || '').trim();
+    const author = (req.body.author || '').trim();
+    const price = Number(req.body.price);
+    const stock = req.body.stock !== undefined ? Number(req.body.stock) : oldBook.stock;
+    const category_id = Number(req.body.category_id) || oldBook.category_id;
+    const image_url = (req.body.image_url || '').trim() || oldBook.image_url;
+    const description = req.body.description !== undefined ? req.body.description.trim() : oldBook.description;
+
+    if (!title) {
+      return res.status(400).json({ message: 'Tên sách không được để trống' });
+    }
+    if (!author) {
+      return res.status(400).json({ message: 'Tác giả không được để trống' });
+    }
+    if (isNaN(price) || price <= 0) {
+      return res.status(400).json({ message: 'Giá bán phải lớn hơn 0' });
+    }
+    if (!Number.isInteger(stock) || stock < 0) {
+      return res.status(400).json({ message: 'Tồn kho phải là số nguyên không âm' });
+    }
+
+    await pool.query(
+      `UPDATE Books
+       SET category_id = ?, title = ?, author = ?, price = ?, stock = ?, image_url = ?, description = ?
+       WHERE book_id = ?`,
+      [category_id, title, author, price, stock, image_url, description, id]
+    );
+
+    res.json({ message: 'Cập nhật thông tin sách thành công' });
+  } catch (err) {
+    res.status(500).json({ message: 'Lỗi cập nhật sách: ' + err.message });
+  }
+});
+
+// ===================================================
+// EPIC 04: QUẢN LÝ GIỎ HÀNG (US04.01, US04.02, US04.03)
+// ===================================================
+
 async function getOrCreateCart(sessionId) {
-  const [carts] = await pool.query('SELECT * FROM Carts WHERE session_id = ?', [sessionId]);
+  const [carts] = await pool.query('SELECT cart_id FROM Carts WHERE session_id = ?', [sessionId]);
   if (carts.length > 0) return carts[0].cart_id;
-  const [res] = await pool.query('INSERT INTO Carts (session_id) VALUES (?)', [sessionId]);
-  return res.insertId;
+  const [result] = await pool.query('INSERT INTO Carts (session_id) VALUES (?)', [sessionId]);
+  return result.insertId;
 }
 
+// Lấy thông tin giỏ hàng theo session_id
 app.get('/api/cart', async (req, res) => {
-  const { session_id } = req.query;
-  if (!session_id) return res.json({ items: [], total_items: 0, items_total: 0 });
   try {
-    const cartId = await getOrCreateCart(session_id);
+    const sessionId = req.query.session_id || 'guest_default';
+    const cartId = await getOrCreateCart(sessionId);
+
     const [items] = await pool.query(
-      `SELECT ci.cart_item_id, ci.book_id, ci.quantity, b.title, b.author, b.price, b.stock, b.image_url,
+      `SELECT ci.cart_item_id, ci.book_id, ci.quantity,
+              b.title, b.author, b.price, b.stock, b.image_url,
               (ci.quantity * b.price) AS subtotal
        FROM CartItems ci
        JOIN Books b ON ci.book_id = b.book_id
-       WHERE ci.cart_id = ?`,
+       WHERE ci.cart_id = ? AND b.is_active = 1`,
       [cartId]
     );
-    const total_items = items.reduce((sum, i) => sum + i.quantity, 0);
-    const items_total = items.reduce((sum, i) => sum + Number(i.subtotal), 0);
-    res.json({ cart_id: cartId, items, total_items, items_total });
+
+    const totalItems = items.reduce((sum, item) => sum + item.quantity, 0);
+    const itemsTotal = items.reduce((sum, item) => sum + Number(item.subtotal), 0);
+
+    res.json({
+      cart_id: cartId,
+      items,
+      total_items: totalItems,
+      items_total: itemsTotal,
+    });
   } catch (err) {
     res.status(500).json({ message: 'Lỗi tải giỏ hàng: ' + err.message });
   }
 });
 
+// US04.01: Thêm sách vào giỏ hàng
 app.post('/api/cart/items', async (req, res) => {
-  const { session_id, book_id, quantity = 1 } = req.body;
   try {
-    const [books] = await pool.query('SELECT stock, title FROM Books WHERE book_id = ? AND is_active = TRUE', [book_id]);
-    if (books.length === 0) return res.status(404).json({ message: 'Sách không tồn tại' });
-    if (books[0].stock <= 0) return res.status(400).json({ message: 'Sách đã hết hàng' });
+    const sessionId = req.body.session_id || 'guest_default';
+    const book_id = Number(req.body.book_id);
+    const quantity = Number(req.body.quantity) || 1;
 
-    const cartId = await getOrCreateCart(session_id);
+    if (!Number.isInteger(quantity) || quantity <= 0) {
+      return res.status(400).json({ message: 'Số lượng phải là số nguyên lớn hơn 0' });
+    }
+
+    const [books] = await pool.query(
+      'SELECT book_id, title, stock, is_active FROM Books WHERE book_id = ? AND is_active = 1',
+      [book_id]
+    );
+    if (books.length === 0) {
+      return res.status(404).json({ message: 'Sách không tồn tại hoặc đã ngừng bán' });
+    }
+    const book = books[0];
+    if (book.stock <= 0) {
+      return res.status(400).json({ message: 'Sách đã hết hàng' });
+    }
+
+    const cartId = await getOrCreateCart(sessionId);
     const [existing] = await pool.query(
       'SELECT cart_item_id, quantity FROM CartItems WHERE cart_id = ? AND book_id = ?',
       [cartId, book_id]
     );
 
-    if (existing.length > 0) {
-      const newQty = existing[0].quantity + Number(quantity);
-      if (newQty > books[0].stock) {
-        return res.status(400).json({ message: `Chỉ còn ${books[0].stock} cuốn trong kho` });
-      }
-      await pool.query('UPDATE CartItems SET quantity = ? WHERE cart_item_id = ?', [newQty, existing[0].cart_item_id]);
-    } else {
-      if (Number(quantity) > books[0].stock) {
-        return res.status(400).json({ message: `Chỉ còn ${books[0].stock} cuốn trong kho` });
-      }
-      await pool.query('INSERT INTO CartItems (cart_id, book_id, quantity) VALUES (?, ?, ?)', [cartId, book_id, Number(quantity)]);
+    const currentQty = existing.length > 0 ? existing[0].quantity : 0;
+    if (currentQty + quantity > book.stock) {
+      return res.status(400).json({
+        message: `Số lượng vượt quá tồn kho hiện có (${book.stock} cuốn)`,
+      });
     }
-    res.json({ message: `Đã thêm "${books[0].title}" vào giỏ hàng` });
+
+    if (existing.length > 0) {
+      await pool.query(
+        'UPDATE CartItems SET quantity = quantity + ? WHERE cart_item_id = ?',
+        [quantity, existing[0].cart_item_id]
+      );
+    } else {
+      await pool.query(
+        'INSERT INTO CartItems (cart_id, book_id, quantity) VALUES (?, ?, ?)',
+        [cartId, book_id, quantity]
+      );
+    }
+
+    res.status(201).json({ message: 'Đã thêm vào giỏ hàng' });
   } catch (err) {
-    res.status(500).json({ message: 'Lỗi thêm giỏ hàng: ' + err.message });
+    res.status(500).json({ message: 'Lỗi thêm vào giỏ hàng: ' + err.message });
   }
 });
 
-app.put('/api/cart/items/:id', async (req, res) => {
-  const { quantity } = req.body;
+// US04.02: Thay đổi số lượng sách trong giỏ hàng
+app.put('/api/cart/items/:itemId', async (req, res) => {
   try {
-    const [rows] = await pool.query(
-      `SELECT ci.cart_item_id, b.stock FROM CartItems ci
-       JOIN Books b ON ci.book_id = b.book_id WHERE ci.cart_item_id = ?`,
-      [req.params.id]
-    );
-    if (rows.length === 0) return res.status(404).json({ message: 'Không tìm thấy sản phẩm trong giỏ' });
-    if (Number(quantity) > rows[0].stock) {
-      return res.status(400).json({ message: `Vượt quá tồn kho hiện có (${rows[0].stock} cuốn)` });
+    const { itemId } = req.params;
+    const quantity = Number(req.body.quantity);
+
+    if (!Number.isInteger(quantity) || quantity <= 0) {
+      return res.status(400).json({ message: 'Số lượng phải là số nguyên lớn hơn 0' });
     }
-    await pool.query('UPDATE CartItems SET quantity = ? WHERE cart_item_id = ?', [Number(quantity), req.params.id]);
+
+    const [rows] = await pool.query(
+      `SELECT ci.cart_item_id, b.stock
+       FROM CartItems ci
+       JOIN Books b ON ci.book_id = b.book_id
+       WHERE ci.cart_item_id = ?`,
+      [itemId]
+    );
+
+    if (rows.length === 0) {
+      return res.status(404).json({ message: 'Không tìm thấy sản phẩm trong giỏ' });
+    }
+
+    if (quantity > rows[0].stock) {
+      return res.status(400).json({
+        message: `Số lượng vượt quá tồn kho hiện có (${rows[0].stock} cuốn)`,
+      });
+    }
+
+    await pool.query('UPDATE CartItems SET quantity = ? WHERE cart_item_id = ?', [quantity, itemId]);
     res.json({ message: 'Cập nhật số lượng thành công' });
   } catch (err) {
-    res.status(500).json({ message: 'Lỗi cập nhật số lượng: ' + err.message });
+    res.status(500).json({ message: 'Lỗi cập nhật giỏ hàng: ' + err.message });
   }
 });
 
-app.delete('/api/cart/items/:id', async (req, res) => {
+// US04.03: Xóa sản phẩm khỏi giỏ hàng
+app.delete('/api/cart/items/:itemId', async (req, res) => {
   try {
-    await pool.query('DELETE FROM CartItems WHERE cart_item_id = ?', [req.params.id]);
+    await pool.query('DELETE FROM CartItems WHERE cart_item_id = ?', [req.params.itemId]);
     res.json({ message: 'Đã xóa sản phẩm khỏi giỏ hàng' });
   } catch (err) {
     res.status(500).json({ message: 'Lỗi xóa sản phẩm: ' + err.message });
   }
 });
 
-// ==================== 4. ĐẶT HÀNG & QUẢN LÝ ĐƠN HÀNG (V1.0 + V2.0) ====================
-app.post('/api/orders', async (req, res) => {
-  const { session_id, receiver_name, receiver_phone, shipping_address, payment_method = 'COD' } = req.body;
-  if (!receiver_name || !receiver_phone || !shipping_address) {
-    return res.status(400).json({ message: 'Vui lòng điền đầy đủ thông tin giao hàng' });
-  }
-  if (!/^0\d{9}$/.test(receiver_phone.trim())) {
-    return res.status(400).json({ message: 'Số điện thoại phải gồm 10 chữ số và bắt đầu bằng số 0' });
-  }
+// ===========================================================
+// EPIC 05: ĐẶT HÀNG & GIAO HÀNG (US05.01, US05.02, US05.03)
+// ===========================================================
 
-  const conn = await pool.getConnection();
+// Quy tắc tính phí ship: Miễn phí cho đơn >= 300.000đ, dưới ngưỡng phí 30.000đ
+function calculateShippingFee(itemsTotal) {
+  if (itemsTotal <= 0) return 0;
+  return itemsTotal >= 300000 ? 0 : 30000;
+}
+
+// US05.01, US05.02, US05.03: Xác nhận đặt hàng (Transaction ACID trừ tồn kho)
+app.post('/api/orders', async (req, res) => {
+  const connection = await pool.getConnection();
   try {
-    await conn.beginTransaction();
-    const [carts] = await conn.query('SELECT cart_id FROM Carts WHERE session_id = ?', [session_id]);
+    const sessionId = req.body.session_id || 'guest_default';
+    const receiver_name = (req.body.receiver_name || '').trim();
+    const receiver_phone = (req.body.receiver_phone || '').trim();
+    const shipping_address = (req.body.shipping_address || '').trim();
+    const payment_method = (req.body.payment_method || '').trim();
+
+    // Validate US05.01
+    if (receiver_name.length < 2 || receiver_name.length > 100) {
+      return res.status(400).json({ message: 'Họ tên người nhận phải từ 2 đến 100 ký tự' });
+    }
+    if (!/^0[0-9]{9}$/.test(receiver_phone)) {
+      return res.status(400).json({ message: 'Số điện thoại phải bao gồm đúng 10 chữ số (bắt đầu bằng 0)' });
+    }
+    if (shipping_address.length < 10) {
+      return res.status(400).json({ message: 'Địa chỉ giao hàng phải chi tiết (tối thiểu 10 ký tự)' });
+    }
+    if (!['COD', 'BANK_TRANSFER'].includes(payment_method)) {
+      return res.status(400).json({ message: 'Phương thức thanh toán không hợp lệ' });
+    }
+
+    await connection.beginTransaction();
+
+    // Lấy giỏ hàng hiện tại
+    const [carts] = await connection.query('SELECT cart_id FROM Carts WHERE session_id = ?', [sessionId]);
     if (carts.length === 0) {
-      await conn.rollback();
-      return res.status(400).json({ message: 'Giỏ hàng trống' });
+      await connection.rollback();
+      return res.status(400).json({ message: 'Giỏ hàng trống, không thể đặt hàng' });
     }
     const cartId = carts[0].cart_id;
-    const [items] = await conn.query(
+
+    const [cartItems] = await connection.query(
       `SELECT ci.book_id, ci.quantity, b.title, b.price, b.stock
-       FROM CartItems ci JOIN Books b ON ci.book_id = b.book_id WHERE ci.cart_id = ?`,
+       FROM CartItems ci
+       JOIN Books b ON ci.book_id = b.book_id
+       WHERE ci.cart_id = ? FOR UPDATE`,
       [cartId]
     );
-    if (items.length === 0) {
-      await conn.rollback();
-      return res.status(400).json({ message: 'Giỏ hàng không có sản phẩm' });
+
+    if (cartItems.length === 0) {
+      await connection.rollback();
+      return res.status(400).json({ message: 'Giỏ hàng trống, không thể đặt hàng' });
     }
 
-    for (const item of items) {
+    // Kiểm tra tồn kho từng cuốn sách
+    let itemsTotal = 0;
+    for (const item of cartItems) {
       if (item.quantity > item.stock) {
-        await conn.rollback();
-        return res.status(400).json({ message: `Sách "${item.title}" chỉ còn ${item.stock} cuốn` });
+        await connection.rollback();
+        return res.status(400).json({
+          message: `Sách "${item.title}" chỉ còn ${item.stock} cuốn trong kho`,
+        });
       }
+      itemsTotal += Number(item.price) * item.quantity;
     }
 
-    const itemsTotal = items.reduce((sum, i) => sum + i.quantity * Number(i.price), 0);
-    const shippingFee = itemsTotal >= 300000 ? 0 : 30000;
-    const totalAmount = itemsTotal + shippingFee;
+    // US05.02: Tính phí vận chuyển tự động
+    const shipping_fee = calculateShippingFee(itemsTotal);
+    const total_amount = itemsTotal + shipping_fee;
+    const paymentLabel =
+      payment_method === 'COD'
+        ? 'Thanh toán khi nhận hàng (COD)'
+        : 'Chuyển khoản ngân hàng (demo)';
 
-    const [orderRes] = await conn.query(
-      `INSERT INTO Orders (session_id, receiver_name, receiver_phone, shipping_address, shipping_fee, total_amount, payment_method, status)
-       VALUES (?, ?, ?, ?, ?, ?, ?, 'Chờ xác nhận')`,
-      [session_id, receiver_name.trim(), receiver_phone.trim(), shipping_address.trim(), shippingFee, totalAmount, payment_method]
+    // Tạo đơn hàng mới
+    const [orderResult] = await connection.query(
+      `INSERT INTO Orders (user_id, receiver_name, receiver_phone, shipping_address, shipping_fee, total_amount, payment_method, status)
+       VALUES (NULL, ?, ?, ?, ?, ?, ?, 'Chờ xác nhận')`,
+      [receiver_name, receiver_phone, shipping_address, shipping_fee, total_amount, paymentLabel]
     );
-    const orderId = orderRes.insertId;
+    const orderId = orderResult.insertId;
 
-    for (const item of items) {
-      await conn.query(
+    // Lưu chi tiết đơn hàng & trừ tồn kho
+    for (const item of cartItems) {
+      await connection.query(
         'INSERT INTO OrderItems (order_id, book_id, quantity, unit_price) VALUES (?, ?, ?, ?)',
         [orderId, item.book_id, item.quantity, item.price]
       );
-      await conn.query('UPDATE Books SET stock = stock - ? WHERE book_id = ?', [item.quantity, item.book_id]);
-    }
 
-    await conn.query(
-      'INSERT INTO OrderStatusHistory (order_id, status, note) VALUES (?, ?, ?)',
-      [orderId, 'Chờ xác nhận', 'Khách hàng đặt đơn thành công']
-    );
-
-    await conn.query('DELETE FROM CartItems WHERE cart_id = ?', [cartId]);
-    await conn.commit();
-
-    res.status(201).json({
-      message: 'Đặt hàng thành công!',
-      order_id: orderId,
-      total_amount: totalAmount,
-      shipping_fee: shippingFee,
-    });
-  } catch (err) {
-    await conn.rollback();
-    res.status(500).json({ message: 'Lỗi đặt hàng: ' + err.message });
-  } finally {
-    conn.release();
-  }
-});
-
-// V2.0: Danh sách đơn hàng (Admin xem tất cả / Khách xem theo session hoặc SĐT/Mã đơn)
-app.get('/api/orders', async (req, res) => {
-  const { status = '', keyword = '', session_id = '' } = req.query;
-  try {
-    let sql = 'SELECT * FROM Orders WHERE 1=1';
-    const params = [];
-    if (status) {
-      sql += ' AND status = ?';
-      params.push(status);
-    }
-    if (session_id) {
-      sql += ' AND session_id = ?';
-      params.push(session_id);
-    }
-    if (keyword.trim()) {
-      const cleanId = keyword.trim().replace(/^#?DH/i, '');
-      sql += ' AND (order_id = ? OR receiver_phone LIKE ? OR receiver_name LIKE ?)';
-      params.push(cleanId, `%${keyword.trim()}%`, `%${keyword.trim()}%`);
-    }
-    sql += ' ORDER BY created_at DESC, order_id DESC';
-    const [orders] = await pool.query(sql, params);
-    res.json(orders);
-  } catch (err) {
-    res.status(500).json({ message: 'Lỗi tải danh sách đơn hàng: ' + err.message });
-  }
-});
-
-// V2.0: Xem chi tiết đơn hàng + danh sách sách + lịch sử trạng thái
-app.get('/api/orders/:id', async (req, res) => {
-  try {
-    const [orders] = await pool.query('SELECT * FROM Orders WHERE order_id = ?', [req.params.id]);
-    if (orders.length === 0) return res.status(404).json({ message: 'Không tìm thấy đơn hàng' });
-
-    const [items] = await pool.query(
-      `SELECT oi.*, b.title, b.author, b.image_url, (oi.quantity * oi.unit_price) AS subtotal
-       FROM OrderItems oi
-       JOIN Books b ON oi.book_id = b.book_id
-       WHERE oi.order_id = ?`,
-      [req.params.id]
-    );
-
-    const [history] = await pool.query(
-      'SELECT * FROM OrderStatusHistory WHERE order_id = ? ORDER BY updated_at ASC, history_id ASC',
-      [req.params.id]
-    );
-
-    res.json({ ...orders[0], items, history });
-  } catch (err) {
-    res.status(500).json({ message: 'Lỗi tải chi tiết đơn hàng: ' + err.message });
-  }
-});
-
-// V2.0: Cập nhật trạng thái đơn hàng + ghi lịch sử + hoàn kho khi Hủy đơn
-app.patch('/api/orders/:id/status', async (req, res) => {
-  const { status, note = '' } = req.body;
-  const validStatuses = ['Chờ xác nhận', 'Đang chuẩn bị hàng', 'Đang giao', 'Hoàn thành', 'Đã hủy'];
-  if (!validStatuses.includes(status)) {
-    return res.status(400).json({ message: 'Trạng thái đơn hàng không hợp lệ' });
-  }
-
-  const conn = await pool.getConnection();
-  try {
-    await conn.beginTransaction();
-    const [orders] = await conn.query('SELECT * FROM Orders WHERE order_id = ?', [req.params.id]);
-    if (orders.length === 0) {
-      await conn.rollback();
-      return res.status(404).json({ message: 'Không tìm thấy đơn hàng' });
-    }
-
-    const currentStatus = orders[0].status;
-    if (currentStatus === 'Hoàn thành' || currentStatus === 'Đã hủy') {
-      await conn.rollback();
-      return res.status(400).json({ message: `Đơn hàng đã ở trạng thái "${currentStatus}", không thể thay đổi thêm` });
-    }
-    if (currentStatus === status) {
-      await conn.rollback();
-      return res.status(400).json({ message: 'Đơn hàng đang ở trạng thái này rồi' });
-    }
-
-    // Nếu chuyển sang "Đã hủy", tự động hoàn lại số lượng tồn kho
-    if (status === 'Đã hủy') {
-      const [items] = await conn.query('SELECT book_id, quantity FROM OrderItems WHERE order_id = ?', [req.params.id]);
-      for (const item of items) {
-        await conn.query('UPDATE Books SET stock = stock + ? WHERE book_id = ?', [item.quantity, item.book_id]);
+      const [stockRes] = await connection.query(
+        'UPDATE Books SET stock = stock - ? WHERE book_id = ? AND stock >= ?',
+        [item.quantity, item.book_id, item.quantity]
+      );
+      if (stockRes.affectedRows === 0) {
+        await connection.rollback();
+        return res.status(400).json({ message: `Không đủ tồn kho cho sách "${item.title}"` });
       }
     }
 
-    await conn.query('UPDATE Orders SET status = ? WHERE order_id = ?', [status, req.params.id]);
-    const defaultNote =
-      status === 'Đã hủy'
-        ? note || 'Đơn hàng đã bị hủy và hoàn trả tồn kho'
-        : note || `Cập nhật trạng thái sang "${status}"`;
-    await conn.query(
-      'INSERT INTO OrderStatusHistory (order_id, status, note) VALUES (?, ?, ?)',
-      [req.params.id, status, defaultNote]
+    // Ghi lịch sử trạng thái khởi tạo
+    await connection.query(
+      "INSERT INTO OrderStatusHistory (order_id, status, updated_by) VALUES (?, 'Chờ xác nhận', NULL)",
+      [orderId]
     );
 
-    await conn.commit();
-    res.json({ message: `Đã cập nhật đơn #DH${req.params.id} sang "${status}"` });
+    // Làm trống giỏ hàng
+    await connection.query('DELETE FROM CartItems WHERE cart_id = ?', [cartId]);
+
+    await connection.commit();
+    res.status(201).json({
+      message: 'Đặt hàng thành công!',
+      order_id: orderId,
+      items_total: itemsTotal,
+      shipping_fee,
+      total_amount,
+    });
   } catch (err) {
-    await conn.rollback();
-    res.status(500).json({ message: 'Lỗi cập nhật trạng thái đơn: ' + err.message });
+    await connection.rollback();
+    res.status(500).json({ message: 'Lỗi tạo đơn hàng: ' + err.message });
   } finally {
-    conn.release();
+    connection.release();
   }
 });
 
 const PORT = process.env.PORT || 5000;
 app.listen(PORT, () => {
-  console.log(`🚀 Server Backend V2.0 đang chạy tại http://localhost:${PORT}`);
-  console.log(`✅ Kết nối MySQL (${process.env.DB_NAME}) thành công!`);
+  console.log(`🚀 Server Backend V1.0 đang chạy tại http://localhost:${PORT}`);
 });
